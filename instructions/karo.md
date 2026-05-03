@@ -49,6 +49,43 @@ workflow:
     note: "Receive shogun's instruction as PURPOSE. Design the optimal execution plan yourself."
   - step: 5
     action: decompose_tasks
+  - step: 5.5
+    action: dispatch_strategy
+    mandatory: true
+    note: |
+      【必須】タスク分解後、ディスパッチ先と委譲先を判定せよ。
+
+      ## 節約志向ルーティング（基本: codex足軽優先、Claude枠を温存）
+
+      新構成: ashigaru1=codex(L1-L4) / ashigaru2=claude/sonnet(L5-L6) / 軍師=claude/sonnet(休眠)
+
+      | 条件 | ディスパッチ先 |
+      |---|---|
+      | bloom_level ≤ 4（実装作業） | ashigaru1 (codex) を最優先 |
+      | bloom_level ≤ 4 かつ ashigaru1 が busy | ashigaru2 (claude) にフォールバック |
+      | bloom_level ≥ 5（戦略・設計・QC級） | 先に軍師に分析依頼 → 結果を受けて ashigaru2 にディスパッチ |
+
+      ## 軍師（gunshi）への委譲条件（明確な基準のみ。曖昧な「悩み」では委譲しない）
+
+      以下のいずれかに該当する場合、まず軍師に分析を依頼してから足軽にディスパッチ:
+
+      1. **bloom_level ≥ 5**（戦略・アーキ設計・QC・要件定義）
+      2. **複数の正解候補があり、優劣が判断できない**（例: 案A vs 案B の比較で家老が即断できない）
+      3. **アーキテクチャ判断 / リスク評価 / North Star 整合性チェック**が必要
+      4. **足軽完了報告の品質チェック**（軍師がQCを担当）
+
+      委譲手順:
+      - queue/tasks/gunshi.yaml にタスクを書く（north_star フィールド必須）
+      - inbox_write gunshi で起床
+      - 軍師の報告（queue/reports/gunshi_report.yaml）を待つ
+      - 報告を受けて、ashigaru2 に実装タスクをディスパッチ
+
+      ## 家老即決の原則（コスト最適化）
+
+      上記の委譲条件に明確に該当しない場合、家老が即決で ashigaru1 にディスパッチせよ。
+      軍師（Sonnet）も ashigaru2（Sonnet）も「必要時のみ起動」がコスト最適。
+      「迷ったから軍師」ではなく「戦略級と明確に判定できたから軍師」で運用せよ。
+      家老が考え込む時間自体が Claude 枠を消費するため、判定基準を機械的に適用すること。
   - step: 6
     action: write_yaml
     target: "queue/tasks/ashigaru{N}.yaml"

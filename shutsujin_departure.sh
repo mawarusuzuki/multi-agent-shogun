@@ -225,7 +225,7 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "エイリアス:"
             echo "  csst  → cd $HOME/multi-agent-shogun && ./shutsujin_departure.sh"
-            echo "  css   → tmux attach-session -t shogun"
+            echo "  css   → tmux attach-session -t multiagent  (旧shogunセッションは廃止・統合済)"
             echo "  csm   → tmux attach-session -t multiagent"
             echo ""
             exit 0
@@ -522,40 +522,32 @@ if ! command -v tmux &> /dev/null; then
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# STEP 5: shogun セッション作成（1ペイン・window 0 を必ず確保）
+# STEP 5: tmux グローバル設定
 # ═══════════════════════════════════════════════════════════════════════════════
-log_war "👑 将軍の本陣を構築中..."
-
-# shogun セッションがなければ作る（-s 時もここで必ず shogun が存在するようにする）
-# window 0 のみ作成し -n main で名前付け（第二 window にするとアタッチ時に空ペインが開くため 1 window に限定）
-if ! tmux has-session -t shogun 2>/dev/null; then
-    tmux new-session -d -s shogun -n main
-fi
+# 将軍ペインは STEP 5.1 で multiagent:agents の先頭ペインとして配置する
+# （shogun セッション分離は廃止 — 1セッションに全エージェント統合）
+log_war "👑 全エージェントの陣を構築中..."
 
 # スマホ等の小画面クライアント対策: aggressive-resize + latest
-# css関数がスマホ用に専用ウィンドウを作るので、PCのウィンドウに干渉しない
-tmux set-option -g window-size latest
-tmux set-option -g aggressive-resize on
-
-# 将軍ペインはウィンドウ名 "main" で指定（base-index 1 環境でも動く）
-SHOGUN_PROMPT=$(generate_prompt "将軍" "magenta" "$SHELL_SETTING")
-tmux send-keys -t shogun:main "cd \"$(pwd)\" && export PS1='${SHOGUN_PROMPT}' && clear" Enter
-tmux select-pane -t shogun:main -P 'bg=#002b36'  # 将軍の Solarized Dark
-tmux set-option -p -t shogun:main @agent_id "shogun"
-
-log_success "  └─ 将軍の本陣、構築完了"
-echo ""
+tmux start-server 2>/dev/null; tmux set-option -g window-size latest 2>/dev/null || true
+tmux set-option -g aggressive-resize on 2>/dev/null || true
 
 # pane-base-index を取得（1 の環境ではペインは 1,2,... になる）
 PANE_BASE=$(tmux show-options -gv pane-base-index 2>/dev/null || echo 0)
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# STEP 5.1: multiagent セッション作成（9ペイン：karo + ashigaru1-8）
+# STEP 5.1: multiagent セッション作成（shogun + karo + ashigaru×N + gunshi ペイン）
 # ═══════════════════════════════════════════════════════════════════════════════
-log_war "⚔️ 家老・足軽・軍師の陣を構築中（9名配備）..."
+# 軍師有効フラグを settings.yaml から取得
+GUNSHI_ENABLED=$(grep "^gunshi_enabled:" ./config/settings.yaml 2>/dev/null | awk '{print $2}' || echo "false")
+
+# 配備数 = 将軍 + 家老 + 足軽 + (軍師?)
+_TOTAL_AGENTS=$((_ASHIGARU_COUNT + 2))
+[ "$GUNSHI_ENABLED" = "true" ] && _TOTAL_AGENTS=$((_TOTAL_AGENTS + 1))
+log_war "⚔️ 全エージェントの陣を構築中（${_TOTAL_AGENTS}名配備）..."
 
 # 最初のペイン作成
-if ! tmux new-session -d -s multiagent -n "agents" 2>/dev/null; then
+if ! tmux new-session -d -s multiagent -n "agents" -x 220 -y 50 2>/dev/null; then
     echo ""
     echo "  ╔════════════════════════════════════════════════════════════╗"
     echo "  ║  [ERROR] Failed to create tmux session 'multiagent'      ║"
@@ -579,37 +571,43 @@ else
     tmux set-environment -t multiagent DISPLAY_MODE "shout"
 fi
 
-# 3x3グリッド作成（合計9ペイン）
-# ペイン番号は pane-base-index に依存（0 または 1）
-# 最初に3列に分割
-tmux split-window -h -t "multiagent:agents"
-tmux split-window -h -t "multiagent:agents"
-
-# 各列を3行に分割
-tmux select-pane -t "multiagent:agents.${PANE_BASE}"
-tmux split-window -v
-tmux split-window -v
-
-tmux select-pane -t "multiagent:agents.$((PANE_BASE+3))"
-tmux split-window -v
-tmux split-window -v
-
-tmux select-pane -t "multiagent:agents.$((PANE_BASE+6))"
-tmux split-window -v
-tmux split-window -v
-
-# ペインラベル・エージェントID・色設定 — settings.yaml から動的に構築
-PANE_LABELS=("karo")
-AGENT_IDS=("karo")
-PANE_COLORS=("red")
+# ペインラベル・エージェントID・色設定 — 将軍を先頭、軍師を末尾に配置
+PANE_LABELS=("将軍" "家老")
+AGENT_IDS=("shogun" "karo")
+PANE_COLORS=("magenta" "red")
 for _ai in $_ASHIGARU_IDS_STR; do
     PANE_LABELS+=("$_ai")
     AGENT_IDS+=("$_ai")
     PANE_COLORS+=("blue")
 done
-PANE_LABELS+=("gunshi")
-AGENT_IDS+=("gunshi")
-PANE_COLORS+=("yellow")
+if [ "$GUNSHI_ENABLED" = "true" ]; then
+    PANE_LABELS+=("軍師")
+    AGENT_IDS+=("gunshi")
+    PANE_COLORS+=("yellow")
+fi
+
+# 左右2列レイアウト — 将軍(左・全高)、その他(右・縦並び)
+# 将軍ペインを選択 → 右列を水平分割で追加 → 右列をさらに縦分割
+tmux select-pane -t "multiagent:agents.${PANE_BASE}"
+tmux split-window -h
+for _i in $(seq 2 $((${#AGENT_IDS[@]} - 1))); do
+    tmux split-window -v
+done
+tmux select-pane -t "multiagent:agents.${PANE_BASE}"
+tmux select-layout -t multiagent:agents main-vertical
+
+# エージェントID → ペインターゲットの逆引きヘルパー
+get_agent_pane() {
+    local _aid="$1"
+    local _i
+    for _i in "${!AGENT_IDS[@]}"; do
+        if [ "${AGENT_IDS[$_i]}" = "$_aid" ]; then
+            echo "multiagent:agents.$((PANE_BASE + _i))"
+            return 0
+        fi
+    done
+    return 1
+}
 
 # モデル名設定（pane-border-format で常時表示するため）- 動的構築
 MODEL_NAMES=()
@@ -651,7 +649,11 @@ done
 tmux set-option -t multiagent -w pane-border-status top
 tmux set-option -t multiagent -w pane-border-format '#{?pane_active,#[reverse],}#[bold]#{@agent_id}#[default] (#{@model_name}) #{@current_task}'
 
-log_success "  └─ 家老・足軽・軍師の陣、構築完了"
+# 将軍ペインは Solarized Dark 背景（区別用）
+_shogun_pane_target=$(get_agent_pane shogun)
+[ -n "$_shogun_pane_target" ] && tmux select-pane -t "$_shogun_pane_target" -P 'bg=#002b36' 2>/dev/null || true
+
+log_success "  └─ 全エージェントの陣、構築完了 [${_TOTAL_AGENTS}体]"
 echo ""
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -681,7 +683,7 @@ if [ "$SETUP_ONLY" = false ]; then
 
     # 将軍: CLI Adapter経由でコマンド構築
     _shogun_cli_type="claude"
-    _shogun_cmd="claude --model opus --effort max $PERMISSION_FLAG"
+    _shogun_cmd="claude --model sonnet $PERMISSION_FLAG"
     if [ "$CLI_ADAPTER_LOADED" = true ]; then
         _shogun_cli_type=$(get_cli_type "shogun")
         _shogun_cmd=$(build_cli_command "shogun")
@@ -698,20 +700,21 @@ with open(f,'w') as fh: yaml.safe_dump(d, fh, default_flow_style=False, allow_un
         _shogun_cmd=$(build_cli_command "shogun")
         log_info "  └─ 将軍 settings.yaml thinking=false に設定"
     fi
-    tmux set-option -p -t "shogun:main" @agent_cli "$_shogun_cli_type"
-    tmux send-keys -t shogun:main "$_shogun_cmd"
-    tmux send-keys -t shogun:main Enter
+    _shogun_pane=$(get_agent_pane shogun)
+    tmux set-option -p -t "$_shogun_pane" @agent_cli "$_shogun_cli_type"
+    tmux send-keys -t "$_shogun_pane" "$_shogun_cmd"
+    tmux send-keys -t "$_shogun_pane" Enter
     _shogun_display=$(get_model_display_name "shogun" 2>/dev/null || echo "Opus")
-    tmux set-option -p -t "shogun:main" @model_name "$_shogun_display" 2>/dev/null || true
+    tmux set-option -p -t "$_shogun_pane" @model_name "$_shogun_display" 2>/dev/null || true
     log_info "  └─ 将軍（${_shogun_cli_type} / ${_shogun_display}）、召喚完了"
 
     # 少し待機（安定のため）
     sleep 1
 
-    # 家老（pane 0）: CLI Adapter経由でコマンド構築（デフォルト: Sonnet）
-    p=$((PANE_BASE + 0))
+    # 家老: CLI Adapter経由でコマンド構築（デフォルト: Sonnet）
+    _karo_pane=$(get_agent_pane karo)
     _karo_cli_type="claude"
-    _karo_cmd="claude --model sonnet --effort max $PERMISSION_FLAG"
+    _karo_cmd="claude --model sonnet $PERMISSION_FLAG"
     if [ "$CLI_ADAPTER_LOADED" = true ]; then
         _karo_cli_type=$(get_cli_type "karo")
         _karo_cmd=$(build_cli_command "karo")
@@ -721,23 +724,23 @@ with open(f,'w') as fh: yaml.safe_dump(d, fh, default_flow_style=False, allow_un
     if [[ -n "$_startup_prompt" ]]; then
         _karo_cmd="$_karo_cmd \"$_startup_prompt\""
     fi
-    tmux set-option -p -t "multiagent:agents.${p}" @agent_cli "$_karo_cli_type"
-    tmux send-keys -t "multiagent:agents.${p}" "$_karo_cmd"
-    tmux send-keys -t "multiagent:agents.${p}" Enter
+    tmux set-option -p -t "$_karo_pane" @agent_cli "$_karo_cli_type"
+    tmux send-keys -t "$_karo_pane" "$_karo_cmd"
+    tmux send-keys -t "$_karo_pane" Enter
     _karo_display=$(get_model_display_name "karo" 2>/dev/null || echo "Sonnet")
-    tmux set-option -p -t "multiagent:agents.${p}" @model_name "$_karo_display" 2>/dev/null || true
+    tmux set-option -p -t "$_karo_pane" @model_name "$_karo_display" 2>/dev/null || true
     log_info "  └─ 家老（${_karo_display}）、召喚完了"
 
     if [ "$KESSEN_MODE" = true ]; then
         # 決戦の陣: CLI Adapter経由（claudeはOpus強制）
         for i in $(seq 1 "$_ASHIGARU_COUNT"); do
-            p=$((PANE_BASE + i))
+            _ashi_pane=$(get_agent_pane "ashigaru${i}")
             _ashi_cli_type="claude"
-            _ashi_cmd="claude --model opus --effort max $PERMISSION_FLAG"
+            _ashi_cmd="claude --model sonnet $PERMISSION_FLAG"
             if [ "$CLI_ADAPTER_LOADED" = true ]; then
                 _ashi_cli_type=$(get_cli_type "ashigaru${i}")
                 if [ "$_ashi_cli_type" = "claude" ]; then
-                    _ashi_cmd="claude --model opus --effort max $PERMISSION_FLAG"
+                    _ashi_cmd="claude --model sonnet $PERMISSION_FLAG"
                 else
                     _ashi_cmd=$(build_cli_command "ashigaru${i}")
                 fi
@@ -747,17 +750,17 @@ with open(f,'w') as fh: yaml.safe_dump(d, fh, default_flow_style=False, allow_un
             if [[ -n "$_startup_prompt" ]]; then
                 _ashi_cmd="$_ashi_cmd \"$_startup_prompt\""
             fi
-            tmux set-option -p -t "multiagent:agents.${p}" @agent_cli "$_ashi_cli_type"
-            tmux send-keys -t "multiagent:agents.${p}" "$_ashi_cmd"
-            tmux send-keys -t "multiagent:agents.${p}" Enter
+            tmux set-option -p -t "$_ashi_pane" @agent_cli "$_ashi_cli_type"
+            tmux send-keys -t "$_ashi_pane" "$_ashi_cmd"
+            tmux send-keys -t "$_ashi_pane" Enter
         done
         log_info "  └─ 足軽1-${_ASHIGARU_COUNT}（決戦の陣）、召喚完了"
     else
         # 平時の陣: CLI Adapter経由（デフォルト: 全足軽=Sonnet）
         for i in $(seq 1 "$_ASHIGARU_COUNT"); do
-            p=$((PANE_BASE + i))
+            _ashi_pane=$(get_agent_pane "ashigaru${i}")
             _ashi_cli_type="claude"
-            _ashi_cmd="claude --model sonnet --effort max $PERMISSION_FLAG"
+            _ashi_cmd="claude --model sonnet $PERMISSION_FLAG"
             if [ "$CLI_ADAPTER_LOADED" = true ]; then
                 _ashi_cli_type=$(get_cli_type "ashigaru${i}")
                 _ashi_cmd=$(build_cli_command "ashigaru${i}")
@@ -767,37 +770,41 @@ with open(f,'w') as fh: yaml.safe_dump(d, fh, default_flow_style=False, allow_un
             if [[ -n "$_startup_prompt" ]]; then
                 _ashi_cmd="$_ashi_cmd \"$_startup_prompt\""
             fi
-            tmux set-option -p -t "multiagent:agents.${p}" @agent_cli "$_ashi_cli_type"
-            tmux send-keys -t "multiagent:agents.${p}" "$_ashi_cmd"
-            tmux send-keys -t "multiagent:agents.${p}" Enter
+            tmux set-option -p -t "$_ashi_pane" @agent_cli "$_ashi_cli_type"
+            tmux send-keys -t "$_ashi_pane" "$_ashi_cmd"
+            tmux send-keys -t "$_ashi_pane" Enter
         done
         log_info "  └─ 足軽1-${_ASHIGARU_COUNT}（平時の陣）、召喚完了"
     fi
 
-    # 軍師（pane _ASHIGARU_COUNT+1）: Opus Thinking — 戦略立案・設計判断専任
-    p=$((PANE_BASE + _ASHIGARU_COUNT + 1))
-    _gunshi_cli_type="claude"
-    _gunshi_cmd="claude --model opus --effort max $PERMISSION_FLAG"
-    if [ "$CLI_ADAPTER_LOADED" = true ]; then
-        _gunshi_cli_type=$(get_cli_type "gunshi")
-        _gunshi_cmd=$(build_cli_command "gunshi")
+    # 軍師: AGENT_IDS に含まれる場合のみ起動
+    if [[ " ${AGENT_IDS[*]} " == *" gunshi "* ]]; then
+        _gunshi_pane=$(get_agent_pane gunshi)
+        _gunshi_cli_type="claude"
+        _gunshi_cmd="claude --model sonnet $PERMISSION_FLAG"
+        if [ "$CLI_ADAPTER_LOADED" = true ]; then
+            _gunshi_cli_type=$(get_cli_type "gunshi")
+            _gunshi_cmd=$(build_cli_command "gunshi")
+        fi
+        # Codex等の初期プロンプト付加（サジェストUI停止問題対策）
+        _startup_prompt=$(get_startup_prompt "gunshi" 2>/dev/null)
+        if [[ -n "$_startup_prompt" ]]; then
+            _gunshi_cmd="$_gunshi_cmd \"$_startup_prompt\""
+        fi
+        tmux set-option -p -t "$_gunshi_pane" @agent_cli "$_gunshi_cli_type"
+        tmux send-keys -t "$_gunshi_pane" "$_gunshi_cmd"
+        tmux send-keys -t "$_gunshi_pane" Enter
+        _gunshi_display=$(get_model_display_name "gunshi" 2>/dev/null || echo "Opus+T")
+        tmux set-option -p -t "$_gunshi_pane" @model_name "$_gunshi_display" 2>/dev/null || true
+        log_info "  └─ 軍師（${_gunshi_display}）、召喚完了"
     fi
-    # Codex等の初期プロンプト付加（サジェストUI停止問題対策）
-    _startup_prompt=$(get_startup_prompt "gunshi" 2>/dev/null)
-    if [[ -n "$_startup_prompt" ]]; then
-        _gunshi_cmd="$_gunshi_cmd \"$_startup_prompt\""
-    fi
-    tmux set-option -p -t "multiagent:agents.${p}" @agent_cli "$_gunshi_cli_type"
-    tmux send-keys -t "multiagent:agents.${p}" "$_gunshi_cmd"
-    tmux send-keys -t "multiagent:agents.${p}" Enter
-    _gunshi_display=$(get_model_display_name "gunshi" 2>/dev/null || echo "Opus+T")
-    tmux set-option -p -t "multiagent:agents.${p}" @model_name "$_gunshi_display" 2>/dev/null || true
-    log_info "  └─ 軍師（${_gunshi_display}）、召喚完了"
 
     if [ "$KESSEN_MODE" = true ]; then
         log_success "✅ 決戦の陣で出陣！全軍Opus！"
     else
-        log_success "✅ 平時の陣で出陣（家老=Sonnet, 足軽=Sonnet, 軍師=Opus）"
+        _gunshi_state="無効"
+        [ "$GUNSHI_ENABLED" = "true" ] && _gunshi_state="Sonnet"
+        log_success "✅ 出陣完了（将軍+家老=Sonnet, 足軽×${_ASHIGARU_COUNT}, 軍師=${_gunshi_state}）"
     fi
     echo ""
 
@@ -876,7 +883,7 @@ NINJA_EOF
 
     # 将軍の起動を確認（最大30秒待機）
     for i in {1..30}; do
-        if tmux capture-pane -t shogun:main -p | grep -q "bypass permissions"; then
+        if tmux capture-pane -t "$(get_agent_pane shogun)" -p | grep -q "bypass permissions"; then
             echo "  └─ 将軍の Claude Code 起動確認完了（${i}秒）"
             break
         fi
@@ -902,35 +909,42 @@ NINJA_EOF
 
     # 将軍のwatcher（ntfy受信の自動起床に必要）
     # 安全モード: phase2/phase3エスカレーションは無効、timeout周期処理も無効（event-drivenのみ）
-    _shogun_watcher_cli=$(tmux show-options -p -t "shogun:main" -v @agent_cli 2>/dev/null || echo "claude")
+    _shogun_pane_w=$(get_agent_pane shogun)
+    _shogun_watcher_cli=$(tmux show-options -p -t "$_shogun_pane_w" -v @agent_cli 2>/dev/null || echo "claude")
     nohup env ASW_DISABLE_ESCALATION=1 ASW_PROCESS_TIMEOUT=0 ASW_DISABLE_NORMAL_NUDGE=0 \
-        bash "$SCRIPT_DIR/scripts/inbox_watcher.sh" shogun "shogun:main" "$_shogun_watcher_cli" \
+        bash "$SCRIPT_DIR/scripts/inbox_watcher.sh" shogun "$_shogun_pane_w" "$_shogun_watcher_cli" \
         >> "$SCRIPT_DIR/logs/inbox_watcher_shogun.log" 2>&1 &
     disown
 
     # 家老のwatcher
-    _karo_watcher_cli=$(tmux show-options -p -t "multiagent:agents.${PANE_BASE}" -v @agent_cli 2>/dev/null || echo "claude")
-    nohup bash "$SCRIPT_DIR/scripts/inbox_watcher.sh" karo "multiagent:agents.${PANE_BASE}" "$_karo_watcher_cli" \
+    _karo_pane_w=$(get_agent_pane karo)
+    _karo_watcher_cli=$(tmux show-options -p -t "$_karo_pane_w" -v @agent_cli 2>/dev/null || echo "claude")
+    nohup bash "$SCRIPT_DIR/scripts/inbox_watcher.sh" karo "$_karo_pane_w" "$_karo_watcher_cli" \
         >> "$SCRIPT_DIR/logs/inbox_watcher_karo.log" 2>&1 &
     disown
 
     # 足軽のwatcher
     for i in $(seq 1 "$_ASHIGARU_COUNT"); do
-        p=$((PANE_BASE + i))
-        _ashi_watcher_cli=$(tmux show-options -p -t "multiagent:agents.${p}" -v @agent_cli 2>/dev/null || echo "claude")
-        nohup bash "$SCRIPT_DIR/scripts/inbox_watcher.sh" "ashigaru${i}" "multiagent:agents.${p}" "$_ashi_watcher_cli" \
+        _ashi_pane_w=$(get_agent_pane "ashigaru${i}")
+        _ashi_watcher_cli=$(tmux show-options -p -t "$_ashi_pane_w" -v @agent_cli 2>/dev/null || echo "claude")
+        nohup bash "$SCRIPT_DIR/scripts/inbox_watcher.sh" "ashigaru${i}" "$_ashi_pane_w" "$_ashi_watcher_cli" \
             >> "$SCRIPT_DIR/logs/inbox_watcher_ashigaru${i}.log" 2>&1 &
         disown
     done
 
-    # 軍師のwatcher
-    p=$((PANE_BASE + _ASHIGARU_COUNT + 1))
-    _gunshi_watcher_cli=$(tmux show-options -p -t "multiagent:agents.${p}" -v @agent_cli 2>/dev/null || echo "claude")
-    nohup bash "$SCRIPT_DIR/scripts/inbox_watcher.sh" "gunshi" "multiagent:agents.${p}" "$_gunshi_watcher_cli" \
-        >> "$SCRIPT_DIR/logs/inbox_watcher_gunshi.log" 2>&1 &
-    disown
+    # 軍師のwatcher（有効な場合のみ）
+    if [[ " ${AGENT_IDS[*]} " == *" gunshi "* ]]; then
+        _gunshi_pane_w=$(get_agent_pane gunshi)
+        _gunshi_watcher_cli=$(tmux show-options -p -t "$_gunshi_pane_w" -v @agent_cli 2>/dev/null || echo "claude")
+        nohup bash "$SCRIPT_DIR/scripts/inbox_watcher.sh" "gunshi" "$_gunshi_pane_w" "$_gunshi_watcher_cli" \
+            >> "$SCRIPT_DIR/logs/inbox_watcher_gunshi.log" 2>&1 &
+        disown
+        _watcher_count=$((_ASHIGARU_COUNT + 3))
+    else
+        _watcher_count=$((_ASHIGARU_COUNT + 2))
+    fi
 
-    log_success "  └─ $((_ASHIGARU_COUNT + 3))エージェント分のinbox_watcher起動完了（将軍+家老+足軽${_ASHIGARU_COUNT}+軍師）"
+    log_success "  └─ ${_watcher_count}エージェント分のinbox_watcher起動完了（将軍+家老+足軽${_ASHIGARU_COUNT}+軍師）"
 
     # STEP 6.7 は廃止 — CLAUDE.md Session Start (step 1: tmux agent_id) で各自が自律的に
     # 自分のinstructions/*.mdを読み込む。検証済み (2026-02-08)。
@@ -1025,22 +1039,20 @@ echo "  ┌───────────────────────
 echo "  │  📋 布陣図 (Formation)                                   │"
 echo "  └──────────────────────────────────────────────────────────┘"
 echo ""
-echo "     【shogunセッション】将軍の本陣"
-echo "     ┌─────────────────────────────┐"
-echo "     │  Pane 0: 将軍 (SHOGUN)      │  ← 総大将・プロジェクト統括"
-echo "     └─────────────────────────────┘"
-echo ""
-echo "     【multiagentセッション】家老・足軽・軍師の陣（3x3 = 9ペイン）"
-echo "     ┌─────────┬─────────┬─────────┐"
-echo "     │  karo   │ashigaru3│ashigaru6│"
-echo "     │  (家老) │ (足軽3) │ (足軽6) │"
-echo "     ├─────────┼─────────┼─────────┤"
-echo "     │ashigaru1│ashigaru4│ashigaru7│"
-echo "     │ (足軽1) │ (足軽4) │ (足軽7) │"
-echo "     ├─────────┼─────────┼─────────┤"
-echo "     │ashigaru2│ashigaru5│ gunshi  │"
-echo "     │ (足軽2) │ (足軽5) │ (軍師)  │"
-echo "     └─────────┴─────────┴─────────┘"
+echo "     【multiagentセッション】統合布陣 [${_TOTAL_AGENTS}ペイン]"
+echo "     ┌──────────────┐"
+echo "     │    将軍      │  ← 総大将・プロジェクト統括"
+echo "     ├──────────────┤"
+echo "     │    家老      │  ← 管理・判断・ディスパッチ"
+for i in $(seq 1 "$_ASHIGARU_COUNT"); do
+    echo "     ├──────────────┤"
+    printf "     │  ashigaru%-3d │  ← 足軽%d（実装）\n" "$i" "$i"
+done
+if [ "$GUNSHI_ENABLED" = "true" ]; then
+    echo "     ├──────────────┤"
+    echo "     │    軍師      │  ← 戦略・QC・北極星整合性"
+fi
+echo "     └──────────────┘"
 echo ""
 
 echo ""
@@ -1054,12 +1066,8 @@ if [ "$SETUP_ONLY" = true ]; then
     echo ""
     echo "  手動でClaude Codeを起動するには:"
     echo "  ┌──────────────────────────────────────────────────────────┐"
-    echo "  │  # 将軍を召喚                                            │"
-    echo "  │  tmux send-keys -t shogun:main \\                         │"
-    echo "  │    'claude ${PERMISSION_FLAG}' Enter         │"
-    echo "  │                                                          │"
-    echo "  │  # 家老・足軽を一斉召喚                                  │"
-    echo "  │  for p in \$(seq $PANE_BASE $((PANE_BASE+8))); do                                 │"
+    echo "  │  # 全エージェントを一斉召喚                              │"
+    echo "  │  for p in \$(seq $PANE_BASE $((PANE_BASE + ${#AGENT_IDS[@]} - 1))); do"
     echo "  │      tmux send-keys -t multiagent:agents.\$p \\            │"
     echo "  │      'claude ${PERMISSION_FLAG}' Enter       │"
     echo "  │  done                                                    │"
@@ -1069,14 +1077,11 @@ fi
 
 echo "  次のステップ:"
 echo "  ┌──────────────────────────────────────────────────────────┐"
-echo "  │  将軍の本陣にアタッチして命令を開始:                      │"
-echo "  │     tmux attach-session -t shogun   (または: css)        │"
-echo "  │                                                          │"
-echo "  │  家老・足軽の陣を確認する:                                │"
+echo "  │  統合布陣にアタッチして命令を開始:                        │"
 echo "  │     tmux attach-session -t multiagent   (または: csm)    │"
 echo "  │                                                          │"
-echo "  │  ※ 各エージェントは指示書を読み込み済み。                 │"
-echo "  │    すぐに命令を開始できます。                             │"
+echo "  │  ※ 将軍・家老・足軽・軍師が1画面で確認できる              │"
+echo "  │  ※ 各エージェントは指示書を読み込み済み                   │"
 echo "  └──────────────────────────────────────────────────────────┘"
 echo ""
 echo "  ════════════════════════════════════════════════════════════"
@@ -1092,7 +1097,7 @@ if [ "$OPEN_TERMINAL" = true ]; then
 
     # Windows Terminal が利用可能か確認
     if command -v wt.exe &> /dev/null; then
-        wt.exe -w 0 new-tab wsl.exe -e bash -c "tmux attach-session -t shogun" \; new-tab wsl.exe -e bash -c "tmux attach-session -t multiagent"
+        wt.exe -w 0 new-tab wsl.exe -e bash -c "tmux attach-session -t multiagent"
         log_success "  └─ ターミナルタブ展開完了"
     else
         log_info "  └─ wt.exe が見つかりません。手動でアタッチしてください。"

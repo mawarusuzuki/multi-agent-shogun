@@ -1856,3 +1856,7 @@ Based on [Claude-Code-Communication](https://github.com/Akira-Papa/Claude-Code-C
 💖 [Sponsor this project](https://github.com/sponsors/yohey-w) to keep it free.
 
 </div>
+
+---
+
+📖 **For detailed usage instructions (Japanese), see [docs/USAGE_ja.md](docs/USAGE_ja.md).**

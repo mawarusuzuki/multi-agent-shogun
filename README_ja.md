@@ -1811,3 +1811,7 @@ MIT License - 詳細は [LICENSE](LICENSE) を参照。
 💖 [このプロジェクトをスポンサーする](https://github.com/sponsors/yohey-w)
 
 </div>
+
+---
+
+📖 **詳しい使い方は [docs/USAGE_ja.md](docs/USAGE_ja.md) を参照。**

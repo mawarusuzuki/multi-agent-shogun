@@ -1,0 +1,84 @@
+# multi-agent-shogun 設定ファイル
+
+# 言語設定
+# ja: 日本語（戦国風日本語のみ、併記なし）
+# en: 英語（戦国風日本語 + 英訳併記）
+# その他の言語コード（es, zh, ko, fr, de 等）も対応
+language: ja
+
+# シェル設定
+# bash: bash用プロンプト（デフォルト）
+# zsh: zsh用プロンプト
+shell: bash
+
+# スキル設定
+skill:
+  # スキル保存先（スキル名に shogun- プレフィックスを付けて保存）
+  save_path: "~/.claude/skills/"
+
+  # ローカルスキル保存先（このプロジェクト専用）
+  local_path: "/home/mawarusuzuki/multi-agent-shogun/skills/"
+
+# ログ設定
+logging:
+  level: info  # debug | info | warn | error
+  path: "/home/mawarusuzuki/multi-agent-shogun/logs/"
+
+# ═══════════════════════════════════════════════════════
+# Claude Pro + GPT Plus 向け節約志向設定
+# エージェント数: 4体（Karo + Gunshi + Ashigaru×2）
+# ※ 将軍（Shogun）はあなた自身
+#
+# ルーティング戦略（家老即決→必要時のみ上位起動）:
+#   L1-L4         → ashigaru1 (Codex / GPT Plus 使い放題)
+#   L5-L6         → ashigaru2 (Claude Sonnet)
+#   戦略・設計級   → 軍師 (Claude Sonnet) に分析委譲
+#
+# Claude Pro 実消費: 家老のみ常時 / 軍師・ashigaru2 は処理時のみ
+# Codex 消費: ashigaru1 = GPT Plus 使い放題
+# ═══════════════════════════════════════════════════════
+cli:
+  agents:
+    shogun:
+      type: claude
+      model: claude-sonnet-4-6  # 将軍: あなた自身
+    karo:
+      type: claude
+      model: sonnet        # 家老: 判断・管理役（実装はしない）
+    gunshi:
+      type: claude
+      model: sonnet        # 軍師: 戦略分析・QC・北極星整合性チェック
+    ashigaru1:
+      type: codex
+      model: gpt-5.3-codex  # デフォルト実行担当 (L1-L4)
+    ashigaru2:
+      type: claude
+      model: claude-sonnet-4-6  # 重作業 (L5-L6) / ashigaru1 混雑時のフォールバック
+
+# ─── Bloom Routing ───────────────────────────────────
+# bloom_routing: off | manual | auto
+# auto = 家老がbloom_levelに基づいてモデルを自動選択
+bloom_routing: auto
+
+# ─── Capability Tiers ────────────────────────────────
+# max_bloom: そのモデルが対応できる最高bloom_level (1-6)
+# cost_group: chatgpt_pro=優先(GPT Plus使い放題) / claude_max=次点
+capability_tiers:
+  claude-sonnet-4-6:
+    max_bloom: 6
+    cost_group: claude_max
+  gpt-5.3-codex:
+    max_bloom: 4
+    cost_group: chatgpt_pro
+
+# 利用可能なコストグループ（優先度順）
+available_cost_groups:
+  - chatgpt_pro
+  - claude_max
+
+gunshi_enabled: true
+
+# ntfy プッシュ通知（スマホ通知）
+# iPhoneにntfyアプリを入れて同じトピック名を購読する
+# セキュリティ: このトピック名を知っている人は誰でも送受信できるので推測されにくい名前にすること
+ntfy_topic: "shogun-mawarusuzuki"
