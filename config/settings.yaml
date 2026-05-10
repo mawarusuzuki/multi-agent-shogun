@@ -29,13 +29,18 @@ logging:
 # エージェント数: 4体（Karo + Gunshi + Ashigaru×2）
 # ※ 将軍（Shogun）はあなた自身
 #
-# ルーティング戦略（家老即決→必要時のみ上位起動）:
-#   L1-L4         → ashigaru1 (Codex / GPT Plus 使い放題)
-#   L5-L6         → ashigaru2 (Claude Sonnet)
-#   戦略・設計級   → 軍師 (Claude Sonnet) に分析委譲
+# ルーティング戦略（タスク種別 × bloom_levelのマトリクス）:
 #
-# Claude Pro 実消費: 家老のみ常時 / 軍師・ashigaru2 は処理時のみ
-# Codex 消費: ashigaru1 = GPT Plus 使い放題
+#   タスク種別                L1-L4               L5               L6
+#   ─────────────────────────────────────────────────────────────────
+#   コード・ファイル系         ashigaru1(codex-max) ashigaru1        軍師(Opus)
+#   MCP系・Claude専用タスク   ashigaru2(Sonnet)    ashigaru2(Sonnet) 軍師(Opus)
+#
+#   戦略・設計・QC → 軍師 (Claude Opus) に委譲
+#
+# Claude Pro 実消費: 家老常時 / 軍師(Opus)・ashigaru2(Sonnet) は処理時のみ
+# ChatGPT Plus消費: ashigaru1(codex-max) = GPT Plus 使い放題
+# 足軽2の担当: MCP・Claude専用ツール必須タスク + 難易度高タスク
 # ═══════════════════════════════════════════════════════
 cli:
   agents:
@@ -47,13 +52,13 @@ cli:
       model: sonnet        # 家老: 判断・管理役（実装はしない）
     gunshi:
       type: claude
-      model: sonnet        # 軍師: 戦略分析・QC・北極星整合性チェック
+      model: claude-opus-4-6  # 2026-05-10: switch_cli.sh による切替
     ashigaru1:
       type: codex
-      model: gpt-5.3-codex  # デフォルト実行担当 (L1-L4)
+      model: gpt-5.3-codex  # 2026-05-10: switch_cli.sh による切替
     ashigaru2:
       type: claude
-      model: claude-sonnet-4-6  # 重作業 (L5-L6) / ashigaru1 混雑時のフォールバック
+      model: claude-haiku-4-5-20251001  # 2026-05-10: switch_cli.sh による切替
 
 # ─── Bloom Routing ───────────────────────────────────
 # bloom_routing: off | manual | auto
@@ -67,8 +72,14 @@ capability_tiers:
   claude-sonnet-4-6:
     max_bloom: 6
     cost_group: claude_max
+  claude-haiku-4-5:
+    max_bloom: 3
+    cost_group: claude_max
   gpt-5.3-codex:
     max_bloom: 4
+    cost_group: chatgpt_pro
+  gpt-5.1-codex-max:
+    max_bloom: 5
     cost_group: chatgpt_pro
 
 # 利用可能なコストグループ（優先度順）

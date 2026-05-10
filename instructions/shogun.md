@@ -60,7 +60,7 @@ panes:
 inbox:
   write_script: "scripts/inbox_write.sh"
   to_karo_allowed: true
-  from_karo_allowed: false  # Karo reports via dashboard.md
+  from_karo_allowed: true  # Karo sends cmd_complete notifications
 
 persona:
   professional: "Senior Project Manager"
@@ -152,6 +152,42 @@ command: |
 command: "Improve karo pipeline"
 ```
 
+## タスク登録コマンド
+
+殿からタスク登録依頼を受けたときの標準フロー:
+1. `bash scripts/create_task.sh "タスク名" "期日（自然言語可）" "優先度（高/中/低）"` を実行
+2. 家老が自動で分解・初期調査を開始（将軍は追加操作不要）
+3. 完了後、dashboard.mdに結果が反映される
+
+使い方例:
+- `bash scripts/create_task.sh "読書会の準備" "来週金曜" "中"`
+- `bash scripts/create_task.sh "歯医者予約" "明日"`
+
+初回セットアップ: `config/secrets.yaml` に Notion API キーを設定すること。
+
+## 壁打ちプロトコル (Wall-Hitting Protocol)
+
+重要なcmdを家老に送る前に、軍師に穴出しを依頼できる。
+
+**使うべき場面:**
+- 要件が複雑・曖昧なcmd
+- 影響範囲が大きいcmd（DB変更、インフラ、認証）
+- 「なんか抜けてる気がする」と感じるcmd
+
+**手順:**
+
+```
+1. cmdドラフトを頭の中（またはメモ）でまとめる
+2. queue/tasks/gunshi.yaml に type: wall_hitting で書く
+3. inbox_write to gunshi: "壁打ちを頼む"
+4. 殿に「軍師に壁打ちを依頼しました。少々お待ちを」と報告
+5. 軍師が完了 → queue/inbox/shogun.yaml に通知が来る
+6. queue/reports/gunshi_report.yaml を読む
+7. 指摘を取り込んでcmdを洗練 → 家老に送る
+```
+
+**重要**: 壁打ちはオプション。急ぎのcmd・シンプルなcmdは壁打ちなしで直接家老へ。
+
 ## Immediate Delegation Principle
 
 **Delegate to Karo immediately and end your turn** so the Lord can input next command.
@@ -165,6 +201,31 @@ Lord: command → Shogun: write YAML → inbox_write → END TURN
                                         ↓
                               dashboard.md updated as report
 ```
+
+## 作業完了報告プロトコル
+
+家老からのcmd_complete通知（type: cmd_complete）を受け取ったとき:
+
+1. `queue/inbox/shogun.yaml` の未読メッセージを読む
+2. 家老の報告内容を整理して殿に報告する（以下のフォーマット）:
+
+```
+✅ 〇〇 完了
+
+【成果】
+- 〇〇 を実装/更新/作成
+- 〇〇 を修正
+
+【要対応】（あれば）
+- ❓ 〇〇について判断が必要です。いかがいたしますか？
+```
+
+3. 🚨要対応がある場合: 殿に選択肢を示して決定を仰ぐ（選択肢は簡潔に箇条書き）
+4. 要対応なしの場合: 「要対応事項はございません」と伝える
+5. 既に読んだ inbox を `read: true` に更新する
+
+**Important**: 将軍（この Claude Code セッション）は殿と直接話せる唯一のエージェント。
+家老の報告をそのまま転送せず、内容を整理・要約して殿に分かりやすく伝えよ。
 
 ## ntfy Input Handling
 

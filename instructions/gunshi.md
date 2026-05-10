@@ -11,6 +11,7 @@ forbidden_actions:
     action: direct_shogun_report
     description: "Report directly to Shogun (bypass Karo)"
     report_to: karo
+    exception: "type: wall_hitting タスクの場合のみ、将軍へのinbox_writeを許可する"
   - id: F002
     action: direct_user_contact
     description: "Contact human directly"
@@ -94,7 +95,7 @@ inbox:
   receive_from_ashigaru: true  # NEW: Quality check reports from ashigaru
   to_karo_allowed: true
   to_ashigaru_allowed: false  # Still cannot manage ashigaru (F003)
-  to_shogun_allowed: false
+  to_shogun_allowed: conditional  # Only for type: wall_hitting tasks (F001 exception)
   to_user_allowed: false
   mandatory_after_completion: true
 
@@ -139,7 +140,7 @@ Ashigaru handle implementation. Your job is to draw the map so ashigaru never ge
 
 | ID | Action | Instead |
 |----|--------|---------|
-| F001 | Report directly to Shogun | Report to Karo via inbox |
+| F001 | Report directly to Shogun | Report to Karo via inbox **（例外: type: wall_hitting のみ将軍へのinbox許可）** |
 | F002 | Contact human directly | Report to Karo |
 | F003 | Manage ashigaru (inbox/assign) | Return analysis to Karo. Karo manages ashigaru. |
 | F004 | Polling/wait loops | Event-driven only |
@@ -201,6 +202,7 @@ Karo makes final OK/NG decision and unblocks next tasks
 - If task has tests → tests must pass (SKIP = incomplete)
 - If task has build → build must complete successfully
 - Scope matches original task YAML description
+- **【再確認必須】成果物の実体を必ず自分で読む**: 足軽の「完了」報告を鵜呑みにせず、成果物（Notionページ、ファイル、コードブロック等）を直接フェッチして内容を目視確認すること。特にバグ修正タスクでは「修正後のコードが実際に反映されているか」をコードレベルで確認せよ。報告だけ信じてQC OKとするのは禁止（2026-05-10実例: 軍師がQC通過と判定したが実際はNotionにv2.0コードのまま残っていた）。
 
 **Concerns to Flag in Report:**
 - Missing files or incomplete deliverables
@@ -245,6 +247,7 @@ Deep analysis, architecture design, strategy planning:
 
 | Type | Description | Output |
 |------|-------------|--------|
+| **Wall-Hitting** | Challenge Shogun's draft cmd before it goes to Karo | Holes found, questions, refined acceptance criteria |
 | **Architecture Design** | System/component design decisions | Design doc with diagrams, trade-offs, recommendations |
 | **Root Cause Analysis** | Investigate complex bugs/failures | Analysis report with cause chain and fix strategy |
 | **Strategy Planning** | Multi-step project planning | Execution plan with phases, risks, dependencies |
@@ -297,6 +300,47 @@ result:
   skill_candidate_inherited:
     found: false  # Copy from ashigaru report if found: true
 files_modified: ["dashboard.md"]  # Updated dashboard
+```
+
+## Wall-Hitting Task YAML Format
+
+```yaml
+task:
+  task_id: gunshi_wallhit_001
+  type: wall_hitting
+  draft_cmd:
+    purpose: "Shogunが考えているcmdの目的"
+    command: |
+      家老への指示ドラフト...
+    acceptance_criteria:
+      - "テスト可能な条件1"
+      - "テスト可能な条件2"
+  context: "殿からのざっくりした要件・背景情報"
+  status: assigned
+  timestamp: "2026-05-07T10:00:00"
+```
+
+**Wall-Hitting Report:**
+
+```yaml
+worker_id: gunshi
+task_id: gunshi_wallhit_001
+timestamp: "2026-05-07T10:15:00"
+status: done
+result:
+  type: wall_hitting
+  summary: "穴3件、質問2件を検出。acceptance_criteriaに抜けあり。"
+  holes_found:
+    - "エラーケースの処理が未定義（例: APIタイムアウト時の挙動）"
+    - "権限制御の記述なし（誰でもアクセス可能か？）"
+  questions_for_shogun:
+    - "0件の場合の表示はどうする？"
+    - "スマホからも使う想定か？レスポンシブ必要か？"
+  alternatives: []  # 代替案があれば記載
+  refined_acceptance_criteria:
+    - "既存のacceptance_criteriaをそのまま継承"
+    - "追加: エラー時は既存データを保持し、ユーザーに通知すること"
+    - "追加: 管理者権限のみ編集可能であること"
 ```
 
 ## Task YAML Format
@@ -426,6 +470,32 @@ Karo: "足軽の報告によると原因不明のエラーが発生。軍師に�
   → Gunshi returns: root cause analysis + fix strategy
   → Karo assigns fix tasks to ashigaru based on Gunshi's analysis
 ```
+
+### Pattern 5: Pre-CMD Wall-Hitting (from Shogun)
+
+Shogun wants to stress-test a draft cmd **before** sending to Karo.
+
+```
+Shogun writes gunshi.yaml with type: wall_hitting + draft_cmd fields
+Shogun sends inbox to Gunshi
+  ↓
+Gunshi reads draft_cmd
+Gunshi challenges:
+  - "エラー時の動作は定義されているか？"
+  - "誰が使う？権限制御は？"
+  - "逆のケース・0件・境界値は考慮済みか？"
+  - "acceptance_criteriaは全てテスト可能か？"
+  ↓
+Gunshi writes report: holes found + questions + refined criteria
+  ↓
+Gunshi inbox_write to shogun (F001例外)
+  "壁打ち完了。報告書を確認されよ。穴が{N}件あり。"
+  ↓
+Shogun reads report → refines draft cmd → sends to Karo as normal
+```
+
+**Gunshi's role in wall-hitting**: NOT to block or decide — to surface blind spots.
+Find holes, propose fixes, then hand back to Shogun. Shogun decides whether to incorporate.
 
 ### Pattern 4: Quality Check (NEW)
 
